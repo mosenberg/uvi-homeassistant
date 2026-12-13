@@ -2,10 +2,11 @@
 
 import importlib.util
 from pathlib import Path
+import ssl
 import sys
 import types
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from urllib.parse import parse_qs, urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -82,7 +83,7 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
                 return Response()
 
         fake_http = types.SimpleNamespace(ClientSession=Session, ClientTimeout=lambda **kwargs: None,
-                                          ClientError=RuntimeError)
+                                          ClientError=RuntimeError, TCPConnector=Mock())
         for token in (None, "", "example-token"):
             credentials = dict(property_id="example", email="test@example.invalid", password="test-password")
             if token is not None:
@@ -98,6 +99,7 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
         replies = ["<html/>", "meta Connection {}", "om 0 {}", "om 1 {}", "om 2 {}", "om 3 {}",
                    login, (FIXTURES / "january-response.txt").read_text()]
         requests = []
+        session_options = []
 
         class Response:
             status = 200
@@ -114,17 +116,24 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
 
         class Session(Response):
             def __init__(self, **kwargs):
-                pass
+                session_options.append(kwargs)
 
             def request(self, method, url, **kwargs):
                 requests.append((method, url, kwargs.get("data")))
                 return Response()
 
         fake_http = types.SimpleNamespace(ClientSession=Session, ClientTimeout=lambda **kwargs: None,
-                                          ClientError=RuntimeError)
+                                          ClientError=RuntimeError, TCPConnector=Mock())
         credentials = dict(property_id="example", email="test@example.invalid", password="test-password", launch_token="dummy")
         with patch.object(api, "aiohttp", fake_http):
             rows = await api.UviApi(credentials).fetch()
+        self.assertIs(session_options[0]["connector"], fake_http.TCPConnector.return_value)
+        context = fake_http.TCPConnector.call_args.kwargs["ssl"]
+        self.assertTrue(context.check_hostname)
+        self.assertEqual(context.verify_mode, ssl.CERT_REQUIRED)
+        self.assertFalse(context.verify_flags & ssl.VERIFY_X509_PARTIAL_CHAIN)
+        intermediate = (PACKAGE / "sectigo-dv-r36.crt").read_text()
+        self.assertIn(ssl.PEM_cert_to_DER_cert(intermediate), context.get_ca_certs(binary_form=True))
         self.assertEqual([row["month"] for row in rows], ["2026-01-01", "2026-02-01"])
         self.assertEqual(rows[1]["heating_kwh"], "123.000")
         self.assertEqual(rows[0]["heating_kwh"], "200.000")

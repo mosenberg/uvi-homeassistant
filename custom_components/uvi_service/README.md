@@ -75,6 +75,13 @@ Enable debug logging for `custom_components.uvi_service` to see the number of
 updated monthly records. Network errors and authentication errors are reported
 without dumping sensitive portal data.
 
+Version 0.2.1 bundles the [Sectigo DV R36 intermediate certificate](https://www.sectigo.com/knowledge-base/detail/Sectigo-Public-Intermediates-and-Roots)
+to complete the portal's TLS chain. The integration checks the portal hostname
+and verifies the chain against the system's trusted roots. To update an existing
+manual installation, copy the complete integration directory, including
+`sectigo-dv-r36.crt`, and restart Home Assistant. The existing config entry
+will fetch data on startup.
+
 Offline protocol tests can be run from the repository root with:
 
 ```sh

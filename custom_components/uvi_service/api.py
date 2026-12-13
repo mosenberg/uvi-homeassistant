@@ -5,7 +5,9 @@ import base64
 from datetime import date
 from decimal import Decimal, InvalidOperation
 import json
+from pathlib import Path
 import re
+import ssl
 from urllib.parse import urlencode
 
 import aiohttp
@@ -14,6 +16,14 @@ from .const import FIELDS, MONTHS
 
 BASE = "https://uvi-service.de/gas/ua"
 CLIENT = "GBC/1.00.60.sample-202402060817"
+
+
+def _create_ssl_context():
+    context = ssl.create_default_context()
+    # The portal omits its Sectigo intermediate. Keep requiring a trusted root.
+    context.verify_flags &= ~ssl.VERIFY_X509_PARTIAL_CHAIN
+    context.load_verify_locations(cafile=Path(__file__).with_name("sectigo-dv-r36.crt"))
+    return context
 
 
 class CannotConnect(Exception):
@@ -116,7 +126,16 @@ class UviApi:
         headers = {"X-FourJs-Client": CLIENT, "X-FourJs-Client-Features": "prompt",
                    "Referer": launch, "Origin": "https://uvi-service.de"}
         try:
-            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=45), headers=headers) as session:
+            ssl_context = await asyncio.to_thread(_create_ssl_context)
+        except OSError:
+            raise CannotConnect("Could not load UVI TLS certificates") from None
+
+        try:
+            async with aiohttp.ClientSession(
+                timeout=aiohttp.ClientTimeout(total=45),
+                headers=headers,
+                connector=aiohttp.TCPConnector(ssl=ssl_context),
+            ) as session:
                 async def request(url, body=None):
                     async with session.request("GET" if body is None else "POST", url, data=body,
                                                headers={"Content-Type": "text/plain;charset=UTF-8"}) as response:
